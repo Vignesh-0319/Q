@@ -1,3 +1,4 @@
+import { bindScene, enterPage, chooseMotion, mochiGesture, printTicket, startDust } from './motion.mjs';
 import { counters, times, statusLabels, days, dayLabel, timeLabel, canCancel, initialState, available, waitingQueue, activeCounter, applyAction, bookingProvider } from './model.mjs';
 
 import { allAreas, nearbyArea, providers, defaultProvider, areas, providerFor, matchProviders, findNearby, distanceLabel } from './locations.mjs';
@@ -17,7 +18,8 @@ let selectedCounter = '1';
 let cancelId;
 let memory = initialState();
 let busy = false;
-let firstRender = true;
+let renderedRoute;
+let issuedTicket = false;
 let lastRoute = currentRoute();
 
 function readState() {
@@ -46,8 +48,14 @@ function go(next) {
 }
 
 function hero(crumb, title, description, provider = 'Q') {
-  return '<div class="crumb"><b>' + safe(provider) + '</b><span aria-hidden="true">/</span>' + crumb +
-    '</div><div class="hero"><h1 tabindex="-1">' + title + '</h1><p>' + description + '</p></div>';
+  const home = currentRoute() === 'book';
+  const titleParts = home ? ['Book ahead.', 'Wait less.'] : [title];
+  const lines = titleParts.map((line, i) => '<span class="headline-line' + (i === 1 ? ' italic' : '') + '">' + safe(line) + '</span>').join(' ');
+  return '<section class="hero' + (home ? ' booking-hero' : '') + '"><div class="hero-copy">' +
+    '<div class="crumb"><i aria-hidden="true"></i><b>' + safe(provider) + '</b><span aria-hidden="true">/</span>' + safe(crumb) + '</div>' +
+    '<h1 tabindex="-1">' + lines + '</h1><p>' + safe(description) + '</p>' +
+    (home ? '<button type="button" class="discover" data-action="browse">Find a provider <span aria-hidden="true">↓</span></button>' : '') +
+    '</div><div class="art-stage" aria-hidden="true"><canvas class="sculpture"></canvas></div></section>';
 }
 
 function dateText(day) {
@@ -100,7 +108,7 @@ function bookPage(state) {
   const matches = matchProviders(area, nearby);
   const canBookProvider = matches.some(p => p.id === selection.providerId);
   const location = locationPanel(matches);
-  const heading = hero('Book a visit', 'Book ahead. Wait less.', 'Find a nearby provider, book a time, and follow your place in the queue.');
+  const heading = hero('Book a visit', 'Book ahead. Wait less.', 'Find a nearby provider, reserve a time, and follow your place in line.');
   if (!canBookProvider) return heading + location;
   const provider = providerFor(selection.providerId);
   const selectedSlotAvailable = available(state, selection.day, selection.time, selection.providerId);
@@ -141,7 +149,7 @@ function visitCard(booking, waiting) {
   const action = cancelId === booking.id
     ? '<div class="actions">' + act('cancel', 'Cancel appointment', { data: booking.id, variant: 'danger' }) + act('keep', 'Keep appointment', { variant: 'secondary' }) + '</div>'
     : canCancel(booking) ? '<div class="actions">' + act('ask-cancel', 'Cancel appointment', { data: booking.id, variant: 'secondary' }) + '</div>' : '';
-  return '<article class="card"><div class="section-head"><h2>' + safe(provider.service) + '</h2>' + statusPill(booking.status) + '</div><p class="small">' + safe(provider.name) + ' · ' +
+  return '<article class="card visit-pass"><div class="section-head"><h2>' + safe(provider.service) + '</h2>' + statusPill(booking.status) + '</div><p class="small">' + safe(provider.name) + ' · ' +
      safe(dateText(booking.day)) + ' · ' + safe(timeLabel(booking.time)) + ' IST</p><div class="ticket">' + safe(booking.id) + '</div>' +
      '<p class="caption">' + statusCopy[booking.status] + '</p>' +
      (cancelId === booking.id ? '<p class="small">Your time will be released. No advance payment was collected.</p>' : '') + action + '</article>';
@@ -191,8 +199,29 @@ function render({ focus = false } = {}) {
     if (link.dataset.route === (route === 'review' ? 'book' : route)) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  app.innerHTML = route === 'staff' ? staffPage(state) : route === 'appointments' ? appointmentsPage(state) : route === 'review' ? reviewPage() : bookPage(state);
-  if (firstRender) { app.classList.add('first-in'); firstRender = false; }
+  const routeChanged = renderedRoute !== route;
+  const template = document.createElement('template');
+  template.innerHTML = route === 'staff' ? staffPage(state) : route === 'appointments' ? appointmentsPage(state) : route === 'review' ? reviewPage() : bookPage(state);
+  if (routeChanged) {
+    app.replaceChildren(template.content);
+  } else {
+    // Keep the animated heading and artwork mounted during form and queue updates.
+    const existingHero = app.firstElementChild;
+    existingHero.querySelector('.crumb b').textContent = template.content.querySelector('.crumb b').textContent;
+    template.content.firstElementChild.remove();
+    while (existingHero.nextSibling) existingHero.nextSibling.remove();
+    app.append(template.content);
+  }
+  if (routeChanged) {
+    renderedRoute = route;
+    bindScene(app.querySelector('.hero'), route);
+    enterPage(app);
+    if (route === 'appointments' && issuedTicket) {
+      printTicket(app.querySelector('.visit-pass'));
+      issuedTicket = false;
+    }
+    mochiGesture(route);
+  }
   if (focus) app.querySelector('h1')?.focus({ preventScroll: true });
   else if (priorAction) Array.from(app.querySelectorAll('[data-action]')).find(n => n.dataset.action === priorAction && n.dataset.value === priorValue)?.focus({ preventScroll: true });
 }
@@ -286,8 +315,13 @@ async function mutate(action) {
       return;
     }
     tell(result.message);
-    if (action.type === 'book') { selection.name = ''; go('appointments'); }
-    else { cancelId = undefined; render(); }
+    if (action.type === 'book') { issuedTicket = true; selection.name = ''; go('appointments'); }
+    else {
+      cancelId = undefined;
+      render();
+      mochiGesture(action.type);
+      chooseMotion(app.querySelector(action.type === 'cancel' ? '.entry:last-child' : '.grid .stack .card'));
+    }
   } finally { busy = false; }
 }
 
@@ -295,6 +329,13 @@ app.addEventListener('click', event => {
   const n = event.target.closest('button[data-action]');
   if (!n || n.disabled) return;
   const type = n.dataset.action, value = n.dataset.value;
+  if (type === 'browse') {
+    const heading = app.querySelector('#location-heading');
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    return;
+  }
   if (type === 'locate') { locate(); }
   else if (type === 'provider') { pickProvider(value); render(); }
   else if (type === 'day') {
@@ -307,7 +348,8 @@ app.addEventListener('click', event => {
   else if (type === 'counter') { selectedCounter = value; render(); }
   else if (type === 'ask-cancel') { cancelId = value; render(); }
   else if (type === 'keep') { cancelId = undefined; render(); }
-  else mutate({ type, id: value, counter: selectedCounter, providerId: staffProvider });
+  else { mutate({ type, id: value, counter: selectedCounter, providerId: staffProvider }); return; }
+  if (['day', 'time', 'provider', 'counter'].includes(type)) chooseMotion(app.querySelector('[data-action="' + type + '"][aria-pressed=true]'));
 });
 
 app.addEventListener('input', event => {
@@ -347,42 +389,5 @@ mochi.addEventListener('click', () => {
   boopTimer = setTimeout(() => mochi.classList.remove('boop'), 850);
 });
 
-function startParticles() {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const canvas = document.querySelector('#particles'), ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const pointer = { x: -500, y: -500 };
-  let particles = [], width = 0, height = 0;
-  function resize() {
-    width = window.innerWidth;
-    height = window.innerHeight;
-    const scale = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = width * scale; canvas.height = height * scale;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    particles = Array.from({ length: Math.min(155, Math.round(width * height / 6700)) }, () => ({
-      x: Math.random() * width, y: Math.random() * height, radius: Math.random() * 1.05 + .27,
-      speed: Math.random() * .2 + .04, alpha: Math.random() * .24 + .09,
-    }));
-  }
-  function update() {
-    ctx.clearRect(0, 0, width, height);
-    for (const p of particles) {
-      p.y = (p.y + p.speed) % height;
-      const dx = p.x - pointer.x, dy = p.y - pointer.y, distance = Math.hypot(dx, dy);
-      const push = distance < 110 ? (1 - distance / 110) * 23 : 0;
-      ctx.fillStyle = 'rgba(181,220,216,' + (p.alpha + push / 400) + ')';
-      ctx.beginPath();
-      ctx.arc(p.x + dx / Math.max(1, distance) * push, p.y + dy / Math.max(1, distance) * push, p.radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    requestAnimationFrame(update);
-  }
-  window.addEventListener('resize', resize);
-  window.addEventListener('pointermove', event => { pointer.x = event.clientX; pointer.y = event.clientY; }, { passive: true });
-  document.addEventListener('pointerleave', () => { pointer.x = -500; pointer.y = -500; });
-  resize();
-  requestAnimationFrame(update);
-}
-
 render();
-startParticles();
+startDust();

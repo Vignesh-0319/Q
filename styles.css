@@ -180,9 +180,6 @@ input[type=text]{background:#19151e;border-color:#6a5364}
 .provider-choice::before{content:"";position:absolute;left:16px;top:50%;width:43px;height:43px;border-radius:50%;transform:translateY(-50%);background:
   repeating-radial-gradient(ellipse at 35% 76%,transparent 0 3px,#ffe0c9bf 3.5px 4.2px,transparent 4.8px 6px),
   linear-gradient(140deg,#4d303d,#a86b65);border:1px solid #ffddca4a}
-.provider-choice[data-value=fix-lab]::before{border-radius:10px;background:
-  repeating-linear-gradient(45deg,transparent 0 3.6px,#dbc6e890 4px 5px,transparent 5.3px 8px),
-  linear-gradient(140deg,#56415f,#302b40)}
 .provider-choice::after{content:"";position:absolute;right:15px;top:16px;width:11px;height:11px;border-radius:50%;border:1px solid #a68c97}
 .provider-choice[aria-pressed=true]::after{background:#ffbea5;box-shadow:inset 0 0 0 3px #433034;border-color:#ffbea5}
 .provider-choice strong{font-size:16px;font-weight:640}

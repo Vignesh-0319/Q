@@ -260,3 +260,7 @@ footer{padding-block:12px;color:#baaab7}
 .auth-options a[aria-current=page] {background:#46404b;color:var(--text);border-color:var(--mint)}
 .booking-workspace textarea {width:100%;padding:.65rem;border:1px solid var(--border);border-radius:9px;background:#211a24;color:var(--text);font:inherit;resize:vertical}
 .business-workspace-end {border-top:1px solid var(--border);padding-top:1rem}
+
+.location-settings {display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
+.location-settings h4,.location-settings p {flex-basis:100%;margin:0}
+.location-settings [hidden],.location-settings [role=status]:empty {display:none}

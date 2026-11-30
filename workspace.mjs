@@ -1,3 +1,5 @@
+import { findNearby, distanceLabel } from './locations.mjs';
+
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 })[ch]);
@@ -86,6 +88,30 @@ function option(value, label, selected) {
   return '<option value="'+escape(value)+'"'+(value===selected?' selected':'')+'>'+escape(label)+'</option>';
 }
 
+function currentLocation() {
+  return new Promise((resolve,reject)=>{
+    if (!navigator.geolocation) return reject(new Error('Location is unavailable in this browser.'));
+    navigator.geolocation.getCurrentPosition(
+      ({coords})=>resolve({latitude:coords.latitude,longitude:coords.longitude}),
+      ({code})=>reject(new Error(code===1 ? 'Location access was denied.' :
+        'Couldn’t get your location. Try again.')),
+      {enableHighAccuracy:true,maximumAge:30000,timeout:10000}
+    );
+  });
+}
+
+function businessLocationControls(profile) {
+  const pinned=profile?.latitude != null && profile?.longitude != null;
+  return '<div class="location-settings"><h4>Business location pin</h4>'+
+    '<p class="caption">Use this while at the business. Customers can use the published pin to find nearby services.</p>'+
+    button('Use my current location','type="button" data-action="pin-business"')+
+    button('Remove pin','type="button" data-action="remove-pin"'+(pinned?'':' hidden'))+
+    '<p data-business-pin-status role="status">'+(pinned?'Location pin saved.':'')+'</p>'+
+    '<input type="hidden" name="latitude" value="'+escape(profile?.latitude)+'">'+
+    '<input type="hidden" name="longitude" value="'+escape(profile?.longitude)+'">'+
+    '<input type="hidden" name="removeLocation" value="false"></div>';
+}
+
 function profileForm(profile) {
   return '<form data-form="profile" data-profile-id="'+escape(profile?.id)+'"><h3>'+
     (profile?'Business profile':'Set up your business')+'</h3>'+
@@ -97,7 +123,7 @@ function profileForm(profile) {
     field('City','city','text','required maxlength="100" autocomplete="address-level2" value="'+escape(profile?.city)+'"')+
     '<label>About the business<textarea name="description" required maxlength="1000" rows="4">'+escape(profile?.description)+'</textarea></label>'+
     field('Public business phone (optional)','phone','tel','maxlength="30" autocomplete="tel" value="'+escape(profile?.phone)+'"')+
-    button(profile?'Save profile':'Save and continue')+'</form>';
+    businessLocationControls(profile)+button(profile?'Save profile':'Save and continue')+'</form>';
 }
 
 function serviceManagement(services, business) {
@@ -125,6 +151,7 @@ export function mountWorkspace(card, route, onSessionExpired) {
   card.append(notice,body);
   let serviceId='', generation=0, busy=false;
   let category='', businessId='', staffBusinessId='', staffView='services', creatingBusiness=false;
+  let customerLocation=null;
   const staffViews={profile:'Profile',services:'My Services',queue:'Appointments'};
   let syncTimer, queueRequest=0;
   const syncEvents=new AbortController();
@@ -181,18 +208,29 @@ export function mountWorkspace(card, route, onSessionExpired) {
         const services=await api('/services');
         if(revision!==generation || !card.isConnected) return;
         const matches=services.filter(s=>!category || s.category===category);
-        const businesses=[...new Map(matches.map(s=>[s.business_id,s.business_name]))];
+        const locations=Object.fromEntries(matches.filter(s=>Number.isFinite(s.latitude)&&Number.isFinite(s.longitude))
+          .map(s=>[s.business_id,{lat:s.latitude,lng:s.longitude}]));
+        const distances=new Map(customerLocation ?
+          findNearby(locations,customerLocation.latitude,customerLocation.longitude,Infinity).map(({id,km})=>[id,km]) : []);
+        const businesses=[...new Map(matches.map(s=>[s.business_id,s.business_name]))]
+          .sort(([left],[right])=>(distances.get(left) ?? Infinity)-(distances.get(right) ?? Infinity));
         const selected=businesses.find(([id])=>id===businessId) || businesses[0];
         const listings=selected ? matches.filter(s=>s.business_id===selected[0]) : [];
         const service=listings.find(item=>item.id===serviceId) || listings[0];
-        content='<label>Category<select data-category>'+option('','All categories',category)+
+        content='<div class="location-settings">'+
+          button('Use my current location','type="button" data-action="nearby"')+
+          (customerLocation ? button('Clear my location','type="button" data-action="clear-nearby"') : '')+
+          '<p class="caption">'+(customerLocation ?
+            (distances.size?'Businesses with pins are sorted by straight-line distance.':'No listed businesses in this category have a location pin yet.') :
+            'See which businesses are nearest. Your location stays in this browser.')+'</p>'+
+          '<p data-location-status role="status"></p></div><label>Category<select data-category>'+option('','All categories',category)+
           Object.entries(categories).map(([value,label])=>option(value,label,category)).join('')+'</select></label>';
         if(service){
           businessId=service.business_id;
           serviceId=service.id;
           const slots=await api('/services/'+encodeURIComponent(service.id)+'/slots');
           const bookingGrace=service.grace_minutes;
-          content+='<label>Business<select data-business>'+businesses.map(([id,name])=>option(id,name,businessId)).join('')+'</select></label>'+
+          content+='<label>Business<select data-business>'+businesses.map(([id,name])=>option(id,distances.has(id)?name+' · '+distanceLabel(distances.get(id)):name,businessId)).join('')+'</select></label>'+
             (service.address ? '<p>'+escape([service.address,service.city].filter(Boolean).join(', '))+'</p>' : '')+
             (service.description ? '<p>'+escape(service.description)+'</p>' : '')+
             (service.phone ? '<p>Business phone: '+escape(service.phone)+'</p>' : '')+
@@ -261,6 +299,48 @@ export function mountWorkspace(card, route, onSessionExpired) {
   card.addEventListener('click',async event=>{
     const control=event.target.closest('button');
     if(!control || busy) return;
+    if(control.dataset.action==='nearby' || control.dataset.action==='clear-nearby'){
+      if(control.dataset.action==='clear-nearby') customerLocation=null;
+      else{
+        const status=body.querySelector('[data-location-status]');
+        control.disabled=true;
+        status.textContent='Finding your location…';
+        try{
+          const point=await currentLocation();
+          if(!card.isConnected) return;
+          customerLocation=point;
+        }catch(error){
+          if(status.isConnected) status.textContent=error.message;
+          return;
+        }finally{control.disabled=false;}
+      }
+      businessId='';serviceId='';
+      return refresh();
+    }
+    if(control.dataset.action==='pin-business' || control.dataset.action==='remove-pin'){
+      const form=control.closest('form');
+      const {latitude,longitude,removeLocation}=form.elements;
+      const status=form.querySelector('[data-business-pin-status]');
+      const remove=form.querySelector('[data-action="remove-pin"]');
+      if(control===remove){
+        latitude.value='';longitude.value='';removeLocation.value='true';
+        remove.hidden=true;
+        status.textContent='Pin removed. Save the profile to apply this change.';
+      }else{
+        control.disabled=true;
+        status.textContent='Finding your location…';
+        try{
+          const point=await currentLocation();
+          if(!form.isConnected) return;
+          latitude.value=point.latitude.toFixed(5);longitude.value=point.longitude.toFixed(5);
+          removeLocation.value='false';remove.hidden=false;
+          status.textContent='Pin captured. Save the profile to publish it.';
+        }catch(error){
+          if(form.isConnected) status.textContent=error.message;
+        }finally{control.disabled=false;}
+      }
+      return;
+    }
     if(control.dataset.view){staffView=control.dataset.view;return refresh();}
     if(control.dataset.action==='add-business' || control.dataset.action==='close-business'){
       creatingBusiness=control.dataset.action==='add-business';
@@ -300,7 +380,10 @@ export function mountWorkspace(card, route, onSessionExpired) {
       let message='';
       if(kind==='profile'){
         const id=form.dataset.profileId;
-        const profile=await api('/business/profiles'+(id?'/'+encodeURIComponent(id):''),data);
+        const {latitude,longitude,removeLocation,...details}=data;
+        const location=latitude && longitude ? {latitude:Number(latitude),longitude:Number(longitude)} :
+          {removeLocation:removeLocation==='true'};
+        const profile=await api('/business/profiles'+(id?'/'+encodeURIComponent(id):''),{...details,...location});
         if(!id){staffBusinessId=profile.id;staffView='services';creatingBusiness=false;}
         message=id?'Business profile saved.':'Business created. Add your first service.';
       }else if(kind==='service'){

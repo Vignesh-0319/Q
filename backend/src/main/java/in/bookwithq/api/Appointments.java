@@ -54,7 +54,7 @@ class Appointments {
 
     private static final String CATALOG = """
         SELECT s.id,s.name,s.price_paise,s.duration_minutes,s.payment_terms,s.instructions,s.grace_minutes,
-               b.id AS business_id,b.name AS business_name,b.category,b.address,b.city,b.description,b.phone
+               b.id AS business_id,b.name AS business_name,b.category,b.address,b.city,b.description,b.phone,b.latitude,b.longitude
         FROM services s JOIN businesses b ON b.id=s.business_id
         """;
 

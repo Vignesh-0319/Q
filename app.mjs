@@ -1,27 +1,53 @@
-import { bindScene, enterPage, mochiGesture, startDust } from './motion.mjs';
+import { api, mountWorkspace } from './workspace.mjs';
+import { bindScene, unbindScene, enterPage, startDust } from './motion.mjs';
 
 const app = document.querySelector('#app');
 const screens = {
   book: {
     crumb: 'Book a visit', title: 'Book ahead. Wait less.',
     intro: 'Find a nearby provider and book a time.',
-    heading: 'Find a provider near you', message: 'Online booking is not available yet.'
+    heading: 'Find a provider near you'
   },
   appointments: {
     crumb: 'Customer', title: 'My appointments.',
     intro: 'Follow your visit from booking to completion.',
-    heading: 'Appointment history', message: 'Appointment history will be available once customer accounts are connected.'
+    heading: 'Appointment history'
   },
   staff: {
-    crumb: 'Staff', title: 'Today’s queue.',
-    intro: 'Manage arrivals and follow each visit.',
-    heading: 'Your workspace', message: 'Staff access will be available once business accounts are connected.'
+    crumb: 'Business', title: 'Business workspace.',
+    intro: 'Publish services, manage availability and view scheduled appointments.',
+    heading: 'Your workspace'
   }
 };
 
-function currentRoute() {
-  const route = location.hash.slice(1);
-  return Object.hasOwn(screens, route) ? route : 'book';
+const authRoutes = new Set(['sign-in', 'create-account']);
+const navigation = document.querySelector('nav');
+const businessLink = document.querySelector('[data-route="staff"]');
+const signOut = document.querySelector('#sign-out');
+let renderVersion = 0;
+let unmountWorkspace = () => {};
+
+function routeState() {
+  const [name, query] = location.hash.slice(1).split('?');
+  const next = new URLSearchParams(query).get('next');
+  return {
+    route: authRoutes.has(name) || Object.hasOwn(screens, name) ? name : 'book',
+    next: Object.hasOwn(screens, next) ? next : null,
+  };
+}
+
+function authHref(mode, next) {
+  return '#' + mode + (next ? '?next=' + next : '');
+}
+
+function goToSignIn(next) {
+  location.replace(authHref('sign-in', next));
+}
+
+function showNavigation(authenticated) {
+  navigation.hidden = !authenticated;
+  businessLink.hidden = !authenticated;
+  signOut.hidden = !authenticated;
 }
 
 function safe(value) {
@@ -29,30 +55,122 @@ function safe(value) {
 }
 
 function hero(crumb, title, description, provider = 'Q') {
-  const home = currentRoute() === 'book';
+  const home = routeState().route === 'book';
   const titleParts = home ? ['Book ahead.', 'Wait less.'] : [title];
   const lines = titleParts.map((line, i) => '<span class="headline-line' + (i === 1 ? ' italic' : '') + '">' + safe(line) + '</span>').join(' ');
   return '<section class="hero' + (home ? ' booking-hero' : '') + '"><div class="hero-copy">' +
     '<div class="crumb"><i aria-hidden="true"></i><b>' + safe(provider) + '</b><span aria-hidden="true">/</span>' + safe(crumb) + '</div>' +
     '<h1 tabindex="-1">' + lines + '</h1><p>' + safe(description) + '</p>' +
     (home ? '<button type="button" class="discover" data-action="browse">Find a provider <span aria-hidden="true">↓</span></button>' : '') +
-    '</div><div class="art-stage" aria-hidden="true"><canvas class="sculpture"></canvas></div></section>';
+    '</div><button type="button" class="art-stage" aria-label="Boop Mochi"><canvas class="mochi-scene" aria-hidden="true"></canvas></button></section>';
 }
 
-function render() {
-  const route = currentRoute();
-  const screen = screens[route];
-  for (const link of document.querySelectorAll('[data-route]')) {
-    if (link.dataset.route === route) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+function renderAuth(mode, next) {
+  const creating = mode === 'create-account';
+  const title = creating ? 'Create your Q account' : 'Sign in to Q';
+  const alternate = creating ? 'sign-in' : 'create-account';
+  app.innerHTML = '<section class="auth-layout"><div class="auth-intro"><h1 tabindex="-1">' + title +
+    '</h1><p>' + (next === 'staff' ? 'Access your business workspace to manage services and availability.' :
+      'Book a visit, find your appointments, or manage your business from one account.') +
+    '</p></div><div class="card auth-card"><form>' +
+    '<label>Email<input type="email" name="email" required maxlength="254" autocomplete="username"></label>' +
+    '<label>Password<input type="password" name="password" required autocomplete="' +
+    (creating ? 'new-password" minlength="12" maxlength="72" aria-describedby="password-hint auth-error"' : 'current-password" aria-describedby="auth-error"') + '></label>' +
+    (creating ? '<p id="password-hint" class="caption">Use at least 12 characters.</p>' : '') +
+    '<p id="auth-error" class="auth-error" role="alert"></p><button type="submit" class="button">' +
+    (creating ? 'Create account' : 'Sign in') + '</button></form><p class="auth-switch">' +
+    (creating ? 'Already have an account? ' : 'New to Q? ') + '<a href="' + authHref(alternate,next) + '">' +
+    (creating ? 'Sign in' : 'Create an account') + '</a></p></div></section>';
+  const form = app.querySelector('form');
+  const button = form.querySelector('button');
+  const passwordInput = form.elements.namedItem('password');
+  const notice = form.querySelector('#auth-error');
+  const defaultLabel = button.textContent;
+  function clearError() {
+    notice.textContent = '';
+    passwordInput.removeAttribute('aria-invalid');
   }
-  app.innerHTML = hero(screen.crumb, screen.title, screen.intro) +
-    '<section class="card"><h2 id="section-heading" tabindex="-1">' + screen.heading +
-    '</h2><p class="caption">' + screen.message + '</p></section>';
-  bindScene(app.querySelector('.hero'), route);
-  enterPage(app);
-  mochiGesture(route);
+  form.addEventListener('input', clearError);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    const {email, password} = Object.fromEntries(new FormData(form));
+    button.disabled = true;
+    clearError();
+    button.textContent = creating ? 'Creating account…' : 'Signing in…';
+    let registered = false;
+    try {
+      if (creating) {
+        await api('/accounts', {email, password});
+        registered = true;
+      }
+      await api('/login', {username: email, password}, true);
+      if (!form.isConnected) return;
+      location.replace('#' + (next || 'book'));
+    } catch (error) {
+      if (!form.isConnected) return;
+      if (!creating && error.status === 401) {
+        passwordInput.setAttribute('aria-invalid', 'true');
+        passwordInput.focus();
+        passwordInput.select();
+      }
+      notice.textContent = registered ? 'Account created. Use the sign-in link to continue.' : error.message;
+    } finally {
+      button.textContent = defaultLabel;
+      button.disabled = false;
+    }
+  });
 }
+
+async function render({focus = false} = {}) {
+  const version = ++renderVersion;
+  const {route, next} = routeState();
+  unbindScene();
+  unmountWorkspace();
+  showNavigation(false);
+  app.innerHTML = '<p class="session-status" role="status">Checking your session…</p>';
+  try {
+    const {email} = await api('/session');
+    if (version !== renderVersion) return;
+    if (!email) {
+      if (!authRoutes.has(route)) return goToSignIn(route);
+      renderAuth(route, next);
+    } else {
+      if (authRoutes.has(route)) return location.replace('#' + (next || 'book'));
+      showNavigation(true);
+      const screen = screens[route];
+      for (const link of document.querySelectorAll('[data-route]')) {
+        if (link.dataset.route === route) link.setAttribute('aria-current','page');
+        else link.removeAttribute('aria-current');
+      }
+      app.innerHTML = hero(screen.crumb, screen.title, screen.intro) +
+        '<section class="card"><h2 id="section-heading" tabindex="-1">' + screen.heading + '</h2></section>';
+      unmountWorkspace = mountWorkspace(app.querySelector('.card'), route, () => goToSignIn(route));
+      bindScene(app.querySelector('.hero'));
+      enterPage(app);
+    }
+    if (focus) app.querySelector('h1')?.focus({preventScroll:true});
+  } catch {
+    if (version !== renderVersion) return;
+    app.innerHTML = '<section class="card session-status"><h1>Q is unavailable</h1>' +
+      '<p>We couldn’t check your session. Try again in a moment.</p><button type="button" class="button">Try again</button></section>';
+    app.querySelector('button').addEventListener('click', () => render({focus:true}));
+  }
+}
+
+signOut.addEventListener('click', async () => {
+  signOut.disabled = true;
+  const notice = document.querySelector('#announcement');
+  notice.textContent = '';
+  try {
+    await api('/logout', {}, true);
+    location.replace('#sign-in');
+  } catch {
+    notice.textContent = 'Sign-out failed. Please try again.';
+  } finally {
+    signOut.disabled = false;
+  }
+});
 
 app.addEventListener('click', event => {
   if (!event.target.closest('[data-action="browse"]')) return;
@@ -61,19 +179,8 @@ app.addEventListener('click', event => {
   heading.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
 });
 window.addEventListener('hashchange', () => {
-  render();
   window.scrollTo(0, 0);
-  app.querySelector('h1').focus({ preventScroll: true });
-});
-
-const mochi = document.querySelector('#mochi');
-let boopTimer;
-mochi.addEventListener('click', () => {
-  clearTimeout(boopTimer);
-  mochi.classList.remove('boop');
-  void mochi.offsetWidth;
-  mochi.classList.add('boop');
-  boopTimer = setTimeout(() => mochi.classList.remove('boop'), 850);
+  render({focus:true});
 });
 
 render();

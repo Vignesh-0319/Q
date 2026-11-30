@@ -251,8 +251,6 @@ footer{padding-block:12px;color:#baaab7}
 
 .business-selector {display:flex;align-items:end;gap:1rem;flex-wrap:wrap}
 .business-selector label {flex:1 1 15rem}
-.business-tabs {display:flex;flex-wrap:wrap;gap:.5rem}
-.business-tabs .button[aria-pressed=false] {background:transparent;color:var(--text);border:1px solid var(--border)}
 .booking-workspace .entry form {border-top:0;padding-top:0;min-width:min(100%,12rem)}
 
 .auth-card .auth-options {display:flex;gap:.5rem;margin-bottom:1.25rem}

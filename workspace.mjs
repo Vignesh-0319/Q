@@ -143,16 +143,25 @@ function serviceManagement(services, business) {
     field('Starts at (your local time)','startsAt','datetime-local')+button('Publish slot')+'</form>':'');
 }
 
-export function mountWorkspace(card, route, onSessionExpired) {
+function todayRows(rows) {
+  const start=new Date();
+  start.setHours(0,0,0,0);
+  const end=new Date(start);
+  end.setDate(end.getDate()+1);
+  const isToday=value=>value && Date.parse(value)>=start && Date.parse(value)<end;
+  return rows.filter(row=>isToday(row.starts_at) || isToday(row.checked_in_at) ||
+    ['waiting','called','in_service'].includes(row.state));
+}
+
+export function mountWorkspace(card, route, onSessionExpired, {staffView='services',businessSelection={id:''}} = {}) {
   const heading = card.querySelector('h2');
   card.querySelector('.caption')?.remove();
   const notice=document.createElement('p'), body=document.createElement('div');
   notice.setAttribute('role','status');
   card.append(notice,body);
   let serviceId='', generation=0, busy=false;
-  let category='', businessId='', staffBusinessId='', staffView='services', creatingBusiness=false;
+  let category='', businessId='', creatingBusiness=false;
   let customerLocation=null;
-  const staffViews={profile:'Profile',services:'My Services',queue:'Appointments'};
   let syncTimer, queueRequest=0;
   const syncEvents=new AbortController();
   const queuePath=route==='staff' ? '/business/bookings' : '/bookings/mine';
@@ -163,7 +172,7 @@ export function mountWorkspace(card, route, onSessionExpired) {
     if(!queue) return;
     const staff=route==='staff';
     const visibleRows=staff ? rows.filter(row=>staffServices.some(service=>service.id===row.service_id)) : rows;
-    const queueMarkup=(staff ? queueControls(staffServices,visibleRows) : '')+bookings(visibleRows,staff);
+    const queueMarkup=(staff ? queueControls(staffServices,visibleRows) : '')+bookings(staff ? todayRows(visibleRows) : visibleRows,staff);
     if(lastQueueMarkup===queueMarkup) return;
     lastQueueMarkup=queueMarkup;
     const focused=document.activeElement;
@@ -248,17 +257,16 @@ export function mountWorkspace(card, route, onSessionExpired) {
       } else if(route==='staff'){
         const profiles=await api('/business/profiles');
         if(revision!==generation || !card.isConnected) return;
-        const profile=profiles.find(p=>p.id===staffBusinessId) || profiles[0];
+        const profile=profiles.find(p=>p.id===businessSelection.id) || profiles[0];
         if(!profile || creatingBusiness){
           content=profileForm(null)+(profile ? button('Back to business workspace','type="button" data-action="close-business"') : '');
         }else{
-          staffBusinessId=profile.id;
+          businessSelection.id=profile.id;
           content='<div class="business-selector"><label>Your business<select data-staff-business>'+
             profiles.map(p=>option(p.id,p.name,profile.id)).join('')+'</select></label></div>'+
             '<p class="muted">'+escape(categories[profile.category])+
             (profile.address?' · '+escape([profile.address,profile.city].filter(Boolean).join(', ')):' · Add your address in Profile')+'</p>'+
-            '<div class="business-tabs" role="group" aria-label="Business workspace sections">'+Object.entries(staffViews).map(([key,label])=>
-              button(label,'type="button" data-view="'+key+'" aria-pressed="'+(key===staffView)+'"')).join('')+'</div>';
+            (staffView==='services' ? '' : '<div><a class="button secondary" href="#staff">My Services</a></div>');
           if(staffView==='profile') content+=profileForm(profile);
           else {
             const services=await api('/business/services');
@@ -267,7 +275,7 @@ export function mountWorkspace(card, route, onSessionExpired) {
             if(staffView==='services') content+=serviceManagement(staffServices,profile);
             else{
               queueRows=await api(queuePath);
-              content+='<section><h3>Scheduled appointments</h3>'+queueSection+'</section>';
+              content+='<section><p class="caption">Times are shown in your local time.</p>'+queueSection+'</section>';
             }
           }
           content+='<div class="business-workspace-end">'+button('Add another business','type="button" data-action="add-business"')+'</div>';
@@ -292,7 +300,7 @@ export function mountWorkspace(card, route, onSessionExpired) {
     if(target.matches('[data-services]')) serviceId=target.value;
     else if(target.matches('[data-category]')) {category=target.value;businessId='';serviceId='';}
     else if(target.matches('[data-business]')) {businessId=target.value;serviceId='';}
-    else if(target.matches('[data-staff-business]')) staffBusinessId=target.value;
+    else if(target.matches('[data-staff-business]')) businessSelection.id=target.value;
     else return;
     refresh();
   });
@@ -341,7 +349,6 @@ export function mountWorkspace(card, route, onSessionExpired) {
       }
       return;
     }
-    if(control.dataset.view){staffView=control.dataset.view;return refresh();}
     if(control.dataset.action==='add-business' || control.dataset.action==='close-business'){
       creatingBusiness=control.dataset.action==='add-business';
       return refresh();
@@ -384,7 +391,14 @@ export function mountWorkspace(card, route, onSessionExpired) {
         const location=latitude && longitude ? {latitude:Number(latitude),longitude:Number(longitude)} :
           {removeLocation:removeLocation==='true'};
         const profile=await api('/business/profiles'+(id?'/'+encodeURIComponent(id):''),{...details,...location});
-        if(!id){staffBusinessId=profile.id;staffView='services';creatingBusiness=false;}
+        if(!id){
+          businessSelection.id=profile.id;
+          creatingBusiness=false;
+          if(staffView!=='services'){
+            location.hash='staff';
+            return;
+          }
+        }
         message=id?'Business profile saved.':'Business created. Add your first service.';
       }else if(kind==='service'){
         const {price,...service}=data;

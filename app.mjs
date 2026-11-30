@@ -17,12 +17,26 @@ const screens = {
     crumb: 'Business', title: 'Business workspace.',
     intro: 'Publish services, manage availability and view scheduled appointments.',
     heading: 'Your workspace'
+  },
+  'staff-profile': {
+    crumb: 'Business', title: 'Business profile.',
+    intro: 'Update the details customers see when they book a visit.',
+    heading: 'Profile'
+  },
+  'staff-today': {
+    crumb: 'Business', title: 'Today’s log.',
+    intro: 'See today’s appointments and manage open queue tickets.',
+    heading: 'Today’s Log'
   }
 };
 
 const authRoutes = new Set(['sign-in', 'create-account']);
-const navigation = document.querySelector('nav');
-const businessLink = document.querySelector('[data-route="staff"]');
+const customerNav = document.querySelector('#customer-nav');
+const businessNav = document.querySelector('#business-nav');
+const workspaceSwitch = document.querySelector('#workspace-switch');
+const brand = document.querySelector('.brand');
+const businessRoutes = {staff:'services','staff-profile':'profile','staff-today':'queue'};
+const businessSelection = {id:''};
 const signOut = document.querySelector('#sign-out');
 let renderVersion = 0;
 let unmountWorkspace = () => {};
@@ -44,9 +58,17 @@ function goToSignIn(next) {
   location.replace(authHref('sign-in', next));
 }
 
-function showNavigation(authenticated) {
-  navigation.hidden = !authenticated;
-  businessLink.hidden = !authenticated;
+function showNavigation(authenticated, route) {
+  const business = authenticated && Object.hasOwn(businessRoutes, route);
+  customerNav.hidden = !authenticated || business;
+  businessNav.hidden = !business;
+  workspaceSwitch.hidden = !authenticated;
+  const destination = business ? '#book' : '#staff';
+  const label = business ? 'Customer Workspace' : 'Business Workspace';
+  workspaceSwitch.href = destination;
+  workspaceSwitch.firstChild.nodeValue = label + ' ';
+  brand.href = business ? '#staff' : '#book';
+  brand.setAttribute('aria-label', business ? 'Q business home' : 'Q home');
   signOut.hidden = !authenticated;
 }
 
@@ -67,7 +89,7 @@ function hero(crumb, title, description, provider = 'Q') {
 
 function renderAuth(mode, next) {
   const creating = mode === 'create-account';
-  const business = next === 'staff';
+  const business = Object.hasOwn(businessRoutes,next);
   const title = business ? (creating ? 'Create a business account' : 'Sign in as a business') :
     (creating ? 'Create your Q account' : 'Sign in to Q');
   const alternate = creating ? 'sign-in' : 'create-account';
@@ -141,7 +163,7 @@ async function render({focus = false} = {}) {
       renderAuth(route, next);
     } else {
       if (authRoutes.has(route)) return location.replace('#' + (next || 'book'));
-      showNavigation(true);
+      showNavigation(true, route);
       const screen = screens[route];
       for (const link of document.querySelectorAll('[data-route]')) {
         if (link.dataset.route === route) link.setAttribute('aria-current','page');
@@ -149,7 +171,9 @@ async function render({focus = false} = {}) {
       }
       app.innerHTML = hero(screen.crumb, screen.title, screen.intro) +
         '<section class="card"><h2 id="section-heading" tabindex="-1">' + screen.heading + '</h2></section>';
-      unmountWorkspace = mountWorkspace(app.querySelector('.card'), route, () => goToSignIn(route));
+      const staffView = businessRoutes[route];
+      unmountWorkspace = mountWorkspace(app.querySelector('.card'), staffView ? 'staff' : route,
+        () => goToSignIn(route), {staffView, businessSelection});
       bindScene(app.querySelector('.hero'));
       enterPage(app);
     }
@@ -168,6 +192,7 @@ signOut.addEventListener('click', async () => {
   notice.textContent = '';
   try {
     await api('/logout', {}, true);
+    businessSelection.id='';
     location.replace('#sign-in');
   } catch {
     notice.textContent = 'Sign-out failed. Please try again.';

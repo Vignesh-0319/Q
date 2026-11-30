@@ -248,3 +248,15 @@ footer{padding-block:12px;color:#baaab7}
 .queue-sync:empty {display:none}
 .queue-sync {color:var(--muted)}
 .booking-workspace .queue-called {color:var(--mint);font-weight:650}
+
+.business-selector {display:flex;align-items:end;gap:1rem;flex-wrap:wrap}
+.business-selector label {flex:1 1 15rem}
+.business-tabs {display:flex;flex-wrap:wrap;gap:.5rem}
+.business-tabs .button[aria-pressed=false] {background:transparent;color:var(--text);border:1px solid var(--border)}
+.booking-workspace .entry form {border-top:0;padding-top:0;min-width:min(100%,12rem)}
+
+.auth-card .auth-options {display:flex;gap:.5rem;margin-bottom:1.25rem}
+.auth-options a {flex:1;text-align:center;padding:.65rem;border:1px solid var(--border);border-radius:9px}
+.auth-options a[aria-current=page] {background:#46404b;color:var(--text);border-color:var(--mint)}
+.booking-workspace textarea {width:100%;padding:.65rem;border:1px solid var(--border);border-radius:9px;background:#211a24;color:var(--text);font:inherit;resize:vertical}
+.business-workspace-end {border-top:1px solid var(--border);padding-top:1rem}

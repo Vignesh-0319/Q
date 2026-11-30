@@ -14,7 +14,7 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/api")
 class Appointments {
-    record ServiceInput(@NotBlank @Size(max=120) String businessName, @NotBlank @Size(max=120) String name,
+    record ServiceInput(@NotNull UUID businessId, @NotBlank @Size(max=120) String name,
         @NotNull @Min(0) @Max(1000000000) Long pricePaise, @NotNull @Min(1) @Max(1440) Integer durationMinutes,
         @NotBlank @Size(max=500) String paymentTerms, @NotNull @Size(max=2000) String instructions,
         @Min(0) @Max(120) Integer graceMinutes) {}
@@ -28,16 +28,17 @@ class Appointments {
     @PostMapping("/services") @ResponseStatus(CREATED)
     Created publish(Principal owner, @Valid @RequestBody ServiceInput s) {
         return new Created(db.sql("""
-            INSERT INTO services(owner_id,business_name,name,price_paise,duration_minutes,payment_terms,instructions,grace_minutes)
-            SELECT id,?,?,?,?,?,?,? FROM accounts WHERE email=? RETURNING id
-            """).params(s.businessName().trim(),s.name().trim(),s.pricePaise(),s.durationMinutes(),
-                s.paymentTerms().trim(),s.instructions().trim(),
-                s.graceMinutes() == null ? 10 : s.graceMinutes(),owner.getName()).query(UUID.class).single());
+            INSERT INTO services(owner_id,business_id,business_name,name,price_paise,duration_minutes,payment_terms,instructions,grace_minutes)
+            SELECT b.owner_id,b.id,b.name,?,?,?,?,?,? FROM businesses b
+            JOIN accounts a ON a.id=b.owner_id WHERE b.id=? AND a.email=? RETURNING services.id
+            """).params(s.name().trim(),s.pricePaise(),s.durationMinutes(),s.paymentTerms().trim(),s.instructions().trim(),
+                s.graceMinutes() == null ? 10 : s.graceMinutes(),s.businessId(),owner.getName()).query(UUID.class).optional()
+            .orElseThrow(() -> new ResponseStatusException(NOT_FOUND)));
     }
 
     @GetMapping("/business/services")
     List<Map<String,Object>> ownedServices(Principal owner) {
-        return db.sql("SELECT s.id,s.name,s.business_name,s.grace_minutes FROM services s JOIN accounts a ON s.owner_id=a.id WHERE a.email=? ORDER BY s.name,s.id")
+        return db.sql(CATALOG + " JOIN accounts a ON a.id=b.owner_id WHERE a.email=? ORDER BY b.name,s.name,s.id")
             .param(owner.getName()).query().listOfRows();
     }
 
@@ -51,12 +52,15 @@ class Appointments {
         if (updated == 0) throw new ResponseStatusException(NOT_FOUND);
     }
 
+    private static final String CATALOG = """
+        SELECT s.id,s.name,s.price_paise,s.duration_minutes,s.payment_terms,s.instructions,s.grace_minutes,
+               b.id AS business_id,b.name AS business_name,b.category,b.address,b.city,b.description,b.phone
+        FROM services s JOIN businesses b ON b.id=s.business_id
+        """;
+
     @GetMapping("/services")
     List<Map<String,Object>> services() {
-        return db.sql("""
-            SELECT id,business_name,name,price_paise,duration_minutes,payment_terms,instructions,grace_minutes
-            FROM services ORDER BY business_name,name,id
-            """).query().listOfRows();
+        return db.sql(CATALOG + " ORDER BY b.name,s.name,s.id").query().listOfRows();
     }
 
     @PostMapping("/services/{serviceId}/slots") @ResponseStatus(CREATED) @Transactional
@@ -167,11 +171,11 @@ class Appointments {
     }
 
     private static final String BOOKING_DETAILS = """
-        SELECT b.id,b.state,b.checked_in_at,t.service_id,b.created_at,t.starts_at,s.business_name,s.name,s.price_paise,s.duration_minutes,
+        SELECT b.id,b.state,b.checked_in_at,t.service_id,b.created_at,t.starts_at,p.name AS business_name,s.name,s.price_paise,s.duration_minutes,
         b.grace_minutes,t.starts_at + make_interval(mins => b.grace_minutes) AS grace_deadline,
         b.state='confirmed' AND clock_timestamp() >= t.starts_at + make_interval(mins => b.grace_minutes) AS can_mark_no_show,
         s.payment_terms,s.instructions FROM bookings b JOIN slots t ON t.id=b.slot_id
-        JOIN services s ON s.id=t.service_id
+        JOIN services s ON s.id=t.service_id JOIN businesses p ON p.id=s.business_id
         """;
 
     @GetMapping("/bookings/mine")

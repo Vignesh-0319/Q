@@ -67,18 +67,22 @@ function hero(crumb, title, description, provider = 'Q') {
 
 function renderAuth(mode, next) {
   const creating = mode === 'create-account';
-  const title = creating ? 'Create your Q account' : 'Sign in to Q';
+  const business = next === 'staff';
+  const title = business ? (creating ? 'Create a business account' : 'Sign in as a business') :
+    (creating ? 'Create your Q account' : 'Sign in to Q');
   const alternate = creating ? 'sign-in' : 'create-account';
   app.innerHTML = '<section class="auth-layout"><div class="auth-intro"><h1 tabindex="-1">' + title +
-    '</h1><p>' + (next === 'staff' ? 'Access your business workspace to manage services and availability.' :
-      'Book a visit, find your appointments, or manage your business from one account.') +
-    '</p></div><div class="card auth-card"><form>' +
+    '</h1><p>' + (business ? 'Set up your business profile, publish services and manage appointments.' :
+      'Find a business, book a visit and follow your appointments.') +
+    '</p></div><div class="card auth-card"><nav class="auth-options" aria-label="Choose how to use Q">' +
+    '<a href="' + authHref(mode,business?'book':next) + '"' + (!business?' aria-current="page"':'') + '>Customer</a>' +
+    '<a href="' + authHref(mode,'staff') + '"' + (business?' aria-current="page"':'') + '>Business</a></nav><form>' +
     '<label>Email<input type="email" name="email" required maxlength="254" autocomplete="username"></label>' +
     '<label>Password<input type="password" name="password" required autocomplete="' +
     (creating ? 'new-password" minlength="12" maxlength="72" aria-describedby="password-hint auth-error"' : 'current-password" aria-describedby="auth-error"') + '></label>' +
     (creating ? '<p id="password-hint" class="caption">Use at least 12 characters.</p>' : '') +
     '<p id="auth-error" class="auth-error" role="alert"></p><button type="submit" class="button">' +
-    (creating ? 'Create account' : 'Sign in') + '</button></form><p class="auth-switch">' +
+    (creating ? 'Create account' : business ? 'Sign in as a business' : 'Sign in') + '</button></form><p class="auth-switch">' +
     (creating ? 'Already have an account? ' : 'New to Q? ') + '<a href="' + authHref(alternate,next) + '">' +
     (creating ? 'Sign in' : 'Create an account') + '</a></p></div></section>';
   const form = app.querySelector('form');

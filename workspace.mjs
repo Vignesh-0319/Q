@@ -100,6 +100,12 @@ function currentLocation({maximumAge = 30000} = {}) {
   });
 }
 
+function locationMapLink(latitude, longitude) {
+  const url = 'https://www.openstreetmap.org/?mlat='+encodeURIComponent(latitude)+
+    '&mlon='+encodeURIComponent(longitude)+'#map=18/'+encodeURIComponent(latitude)+'/'+encodeURIComponent(longitude);
+  return '<a href="'+escape(url)+'" target="_blank" rel="noopener noreferrer">View captured location on map ↗</a>';
+}
+
 function businessLocationControls(profile) {
   const pinned=profile?.latitude != null && profile?.longitude != null;
   return '<div class="location-settings"><h4>Business location pin</h4>'+
@@ -107,6 +113,8 @@ function businessLocationControls(profile) {
     button('Use my current location','type="button" data-action="pin-business"')+
     button('Remove pin','type="button" data-action="remove-pin"'+(pinned?'':' hidden'))+
     '<p data-business-pin-status role="status">'+(pinned?'Location pin saved.':'')+'</p>'+
+    '<p data-pin-map'+(pinned?'':' hidden')+'>'+(pinned?locationMapLink(profile.latitude,profile.longitude):'')+'</p>'+
+    button('','type="button" data-action="use-suggested-city" hidden')+
     '<p class="caption" data-address-source hidden>Address data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>'+
     '<input type="hidden" name="latitude" value="'+escape(profile?.latitude)+'">'+
     '<input type="hidden" name="longitude" value="'+escape(profile?.longitude)+'">'+
@@ -330,14 +338,29 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
       businessId='';serviceId='';
       return refresh();
     }
+    if(control.dataset.action==='use-suggested-city'){
+      const form=control.closest('form');
+      const city=form.elements.city;
+      city.value=control.dataset.city.slice(0,city.maxLength);
+      control.hidden=true;
+      city.focus();
+      form.querySelector('[data-business-pin-status]').textContent='Suggested city selected. Check the city and complete your street address before saving.';
+      return;
+    }
     if(control.dataset.action==='pin-business' || control.dataset.action==='remove-pin'){
       const form=control.closest('form');
       const {latitude,longitude,removeLocation,address,city}=form.elements;
       const status=form.querySelector('[data-business-pin-status]');
       const remove=form.querySelector('[data-action="remove-pin"]');
+      const map=form.querySelector('[data-pin-map]');
+      const suggestedCity=form.querySelector('[data-action="use-suggested-city"]');
+      suggestedCity.hidden=true;
+      delete suggestedCity.dataset.city;
       if(control===remove){
         latitude.value='';longitude.value='';removeLocation.value='true';
         remove.hidden=true;
+        map.hidden=true;map.textContent='';
+        form.querySelector('[data-address-source]').hidden=true;
         status.textContent='Pin removed. Save the profile to apply this change.';
       }else{
         control.disabled=true;
@@ -348,6 +371,8 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
           if(!form.isConnected) return;
           latitude.value=point.latitude.toFixed(5);longitude.value=point.longitude.toFixed(5);
           removeLocation.value='false';remove.hidden=false;
+          map.innerHTML=locationMapLink(latitude.value,longitude.value);
+          map.hidden=false;
           const accuracy=Number.isFinite(point.accuracy) ? ' (within about '+Math.ceil(point.accuracy)+' m)' : '';
           const captured='Pin captured'+accuracy+'. ';
           if(point.accuracy>300){
@@ -373,11 +398,16 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
             }
           }
           const nearbyHint=suggestion.nearbyCity && !city.value.trim()
-            ? 'Nearby map match: '+suggestion.city+'. Enter your business city. ' : '';
+            ? 'Nearby map match: '+suggestion.city+'. Select it below if correct, or enter your city. ' : '';
+          if(nearbyHint){
+            suggestedCity.dataset.city=suggestion.city;
+            suggestedCity.textContent='Use '+suggestion.city+' as city';
+            suggestedCity.hidden=false;
+          }
           if(filled || nearbyHint) form.querySelector('[data-address-source]').hidden=false;
           const guidance=address.value.trim() && city.value.trim()
             ? 'Review the address before saving.'
-            : 'Fill in any remaining address fields.';
+            : 'The map could not provide a complete address here. Add the missing details before saving.';
           status.textContent=captured+nearbyHint+guidance;
         }catch(error){
           if(form.isConnected) status.textContent=error.message;

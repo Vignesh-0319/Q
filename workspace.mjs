@@ -1,4 +1,4 @@
-import { findNearby, distanceLabel } from './locations.mjs';
+import { findNearby, distanceLabel, suggestBusinessAddress } from './locations.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
@@ -103,10 +103,11 @@ function currentLocation() {
 function businessLocationControls(profile) {
   const pinned=profile?.latitude != null && profile?.longitude != null;
   return '<div class="location-settings"><h4>Business location pin</h4>'+
-    '<p class="caption">Use this while at the business. Customers can use the published pin to find nearby services.</p>'+
+    '<p class="caption">Use this while at the business. Q sends the coordinates to Photon to suggest an address. The pin becomes public when you publish a service.</p>'+
     button('Use my current location','type="button" data-action="pin-business"')+
     button('Remove pin','type="button" data-action="remove-pin"'+(pinned?'':' hidden'))+
     '<p data-business-pin-status role="status">'+(pinned?'Location pin saved.':'')+'</p>'+
+    '<p class="caption" data-address-source hidden>Address data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>'+
     '<input type="hidden" name="latitude" value="'+escape(profile?.latitude)+'">'+
     '<input type="hidden" name="longitude" value="'+escape(profile?.longitude)+'">'+
     '<input type="hidden" name="removeLocation" value="false"></div>';
@@ -331,7 +332,7 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
     }
     if(control.dataset.action==='pin-business' || control.dataset.action==='remove-pin'){
       const form=control.closest('form');
-      const {latitude,longitude,removeLocation}=form.elements;
+      const {latitude,longitude,removeLocation,address,city}=form.elements;
       const status=form.querySelector('[data-business-pin-status]');
       const remove=form.querySelector('[data-action="remove-pin"]');
       if(control===remove){
@@ -340,16 +341,36 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
         status.textContent='Pin removed. Save the profile to apply this change.';
       }else{
         control.disabled=true;
+        remove.disabled=true;
         status.textContent='Finding your location…';
         try{
           const point=await currentLocation();
           if(!form.isConnected) return;
           latitude.value=point.latitude.toFixed(5);longitude.value=point.longitude.toFixed(5);
           removeLocation.value='false';remove.hidden=false;
-          status.textContent='Pin captured. Save the profile to publish it.';
+          status.textContent='Pin captured. Looking up the street and city…';
+          const suggestion=await suggestBusinessAddress({
+            latitude:latitude.value, longitude:longitude.value,
+          }).catch(()=>null);
+          if(!form.isConnected || busy) return;
+          let filled=false;
+          for(const field of [address,city]){
+            const value=suggestion?.[field.name];
+            if(!field.value.trim() && value){
+              field.value=value.slice(0,field.maxLength);
+              filled=true;
+            }
+          }
+          if(filled) form.querySelector('[data-address-source]').hidden=false;
+          status.textContent=address.value.trim() && city.value.trim()
+            ? 'Pin captured. Review the address before saving.'
+            : 'Pin captured. Enter any missing address details before saving.';
         }catch(error){
           if(form.isConnected) status.textContent=error.message;
-        }finally{control.disabled=false;}
+        }finally{
+          control.disabled=false;
+          remove.disabled=false;
+        }
       }
       return;
     }

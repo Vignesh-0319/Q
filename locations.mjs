@@ -13,22 +13,39 @@ export function distanceLabel(km) {
   return km < 1 ? 'Under 1 km away' : 'About ' + Math.round(km) + ' km away';
 }
 
-export async function suggestBusinessAddress({latitude, longitude}) {
+async function reversePlaces({latitude, longitude}, filters) {
   const url = new URL('https://photon.komoot.io/reverse');
-  url.search = new URLSearchParams({lat: latitude, lon: longitude, lang: 'en', radius: '0.3', limit: '3'});
+  url.search = new URLSearchParams({lat: latitude, lon: longitude, lang: 'en', ...filters});
   const response = await fetch(url, {
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(7000),
   });
   if (!response.ok) throw new Error('Address lookup is unavailable.');
 
   const {features} = await response.json();
-  const places = (features ?? []).map(feature => feature.properties ?? {});
+  return (features ?? []).map(feature => feature.properties ?? {});
+}
+
+function cityName(places) {
+  return places.find(place => place.city)?.city ?? places.find(place => place.type === 'city')?.name ?? '';
+}
+
+export async function suggestBusinessAddress(point) {
+  const places = await reversePlaces(point, {radius: '0.3', limit: '3'});
   const road = place => place.street || (place.type === 'street' ? place.name : '');
-  const place = places.find(road) ?? places[0] ?? {};
-  const city = place.city || places.find(item => item.city)?.city ||
-    places.find(item => item.type === 'city')?.name || '';
-  const address = road(place) ? [place.housenumber, road(place)].filter(Boolean).join(' ') : '';
+  const streetPlace = places.find(road);
+  const address = streetPlace ? [streetPlace.housenumber, road(streetPlace)].filter(Boolean).join(' ') : '';
+  let city = streetPlace?.city || cityName(places);
+
+  if (!city) {
+    try {
+      const cities = await reversePlaces(point, {radius: '15', limit: '1', layer: 'city'});
+      city = cityName(cities);
+    } catch {
+      // Keep the street suggestion when the broader lookup fails.
+    }
+  }
+
   return {address, city};
 }

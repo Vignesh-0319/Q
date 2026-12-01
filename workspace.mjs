@@ -353,9 +353,13 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
             latitude:latitude.value, longitude:longitude.value,
           }).catch(()=>null);
           if(!form.isConnected || busy) return;
+          if(!suggestion){
+            status.textContent='Pin captured, but the address service is unavailable. Try again or enter the address manually.';
+            return;
+          }
           let filled=false;
           for(const field of [address,city]){
-            const value=suggestion?.[field.name];
+            const value=suggestion[field.name];
             if(!field.value.trim() && value){
               field.value=value.slice(0,field.maxLength);
               filled=true;
@@ -364,7 +368,7 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
           if(filled) form.querySelector('[data-address-source]').hidden=false;
           status.textContent=address.value.trim() && city.value.trim()
             ? 'Pin captured. Review the address before saving.'
-            : 'Pin captured. Enter any missing address details before saving.';
+            : 'Pin captured. No map match for the remaining fields. Enter them manually.';
         }catch(error){
           if(form.isConnected) status.textContent=error.message;
         }finally{

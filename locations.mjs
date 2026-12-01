@@ -38,14 +38,16 @@ export async function suggestBusinessAddress(point) {
   const address = streetPlace ? [streetPlace.housenumber, road(streetPlace)].filter(Boolean).join(' ') : '';
   let city = streetPlace?.city || cityName(places);
 
+  let nearbyCity = false;
   if (!city) {
     try {
       const cities = await reversePlaces(point, {radius: '15', limit: '1', layer: 'city'});
       city = cityName(cities);
+      nearbyCity = Boolean(city);
     } catch {
       // Keep the street suggestion when the broader lookup fails.
     }
   }
 
-  return {address, city};
+  return {address, city, nearbyCity};
 }

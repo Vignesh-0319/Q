@@ -88,14 +88,14 @@ function option(value, label, selected) {
   return '<option value="'+escape(value)+'"'+(value===selected?' selected':'')+'>'+escape(label)+'</option>';
 }
 
-function currentLocation() {
+function currentLocation({maximumAge = 30000} = {}) {
   return new Promise((resolve,reject)=>{
     if (!navigator.geolocation) return reject(new Error('Location is unavailable in this browser.'));
     navigator.geolocation.getCurrentPosition(
-      ({coords})=>resolve({latitude:coords.latitude,longitude:coords.longitude}),
+      ({coords})=>resolve({latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy}),
       ({code})=>reject(new Error(code===1 ? 'Location access was denied.' :
         'Couldn’t get your location. Try again.')),
-      {enableHighAccuracy:true,maximumAge:30000,timeout:10000}
+      {enableHighAccuracy:true,maximumAge,timeout:10000}
     );
   });
 }
@@ -344,17 +344,23 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
         remove.disabled=true;
         status.textContent='Finding your location…';
         try{
-          const point=await currentLocation();
+          const point=await currentLocation({maximumAge:0});
           if(!form.isConnected) return;
           latitude.value=point.latitude.toFixed(5);longitude.value=point.longitude.toFixed(5);
           removeLocation.value='false';remove.hidden=false;
-          status.textContent='Pin captured. Looking up the street and city…';
+          const accuracy=Number.isFinite(point.accuracy) ? ' (within about '+Math.ceil(point.accuracy)+' m)' : '';
+          const captured='Pin captured'+accuracy+'. ';
+          if(point.accuracy>300){
+            status.textContent=captured+'This reading is too broad to suggest a street. Try again at the business or enter the address manually.';
+            return;
+          }
+          status.textContent=captured+'Looking up the street and city…';
           const suggestion=await suggestBusinessAddress({
             latitude:latitude.value, longitude:longitude.value,
           }).catch(()=>null);
           if(!form.isConnected || busy) return;
           if(!suggestion){
-            status.textContent='Pin captured, but the address service is unavailable. Try again or enter the address manually.';
+            status.textContent=captured+'The address service is unavailable. Try again or enter the address manually.';
             return;
           }
           let filled=false;
@@ -366,9 +372,11 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
             }
           }
           if(filled) form.querySelector('[data-address-source]').hidden=false;
-          status.textContent=address.value.trim() && city.value.trim()
-            ? 'Pin captured. Review the address before saving.'
-            : 'Pin captured. No map match for the remaining fields. Enter them manually.';
+          const guidance=address.value.trim() && city.value.trim()
+            ? 'Review the address before saving.'
+            : 'Enter any missing address details manually.';
+          status.textContent=captured+(suggestion.nearbyCity
+            ? 'The map suggested a nearby city. Check that it matches your business. ' : '')+guidance;
         }catch(error){
           if(form.isConnected) status.textContent=error.message;
         }finally{

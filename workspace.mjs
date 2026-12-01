@@ -366,17 +366,19 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
           let filled=false;
           for(const field of [address,city]){
             const value=suggestion[field.name];
+            if(field===city && suggestion.nearbyCity) continue;
             if(!field.value.trim() && value){
               field.value=value.slice(0,field.maxLength);
               filled=true;
             }
           }
-          if(filled) form.querySelector('[data-address-source]').hidden=false;
+          const nearbyHint=suggestion.nearbyCity && !city.value.trim()
+            ? 'Nearby map match: '+suggestion.city+'. Enter your business city. ' : '';
+          if(filled || nearbyHint) form.querySelector('[data-address-source]').hidden=false;
           const guidance=address.value.trim() && city.value.trim()
             ? 'Review the address before saving.'
-            : 'Enter any missing address details manually.';
-          status.textContent=captured+(suggestion.nearbyCity
-            ? 'The map suggested a nearby city. Check that it matches your business. ' : '')+guidance;
+            : 'Fill in any remaining address fields.';
+          status.textContent=captured+nearbyHint+guidance;
         }catch(error){
           if(form.isConnected) status.textContent=error.message;
         }finally{

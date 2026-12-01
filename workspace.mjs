@@ -119,8 +119,8 @@ function profileForm(profile) {
     field('Business name','name','text','required maxlength="120" value="'+escape(profile?.name)+'"')+
     '<label>Category<select name="category" required>'+option('','Choose a category',profile?.category || '')+
     Object.entries(categories).map(([value,label])=>option(value,label,profile?.category)).join('')+'</select></label>'+
-    field('Street address','address','text','required maxlength="300" autocomplete="street-address" value="'+escape(profile?.address)+'"')+
-    field('City','city','text','required maxlength="100" autocomplete="address-level2" value="'+escape(profile?.city)+'"')+
+    '<div class="form-row address-row">'+field('Street address','address','text','required maxlength="300" autocomplete="street-address" value="'+escape(profile?.address)+'"')+
+    field('City','city','text','required maxlength="100" autocomplete="address-level2" value="'+escape(profile?.city)+'"')+'</div>'+
     businessLocationControls(profile)+
     '<label>About the business<textarea name="description" required maxlength="1000" rows="4">'+escape(profile?.description)+'</textarea></label>'+
     field('Public business phone (optional)','phone','tel','maxlength="30" autocomplete="tel" value="'+escape(profile?.phone)+'"')+
@@ -135,13 +135,15 @@ function serviceManagement(services, business) {
     button('Save policy')+'</form></article>').join('');
   return '<section><h3>My Services</h3>'+(list || '<p>No services published for this business yet.</p>')+'</section>'+
     '<form data-form="service"><h3>Publish a service</h3><input type="hidden" name="businessId" value="'+escape(business.id)+'">'+
-    field('Service name','name','text','required maxlength="120"')+field('Price in rupees','price','number','required min="0" max="10000000" step="0.01"')+
-    field('Duration in minutes','durationMinutes','number','required min="1" max="1440"')+field('Payment terms','paymentTerms','text','required maxlength="500"')+
+    field('Service name','name','text','required maxlength="120"')+
+    '<div class="form-row">'+field('Price in rupees','price','number','required min="0" max="10000000" step="0.01"')+
+    field('Duration in minutes','durationMinutes','number','required min="1" max="1440"')+'</div>'+
+    field('Payment terms','paymentTerms','text','required maxlength="500"')+
     field('Late-arrival grace period (minutes)','graceMinutes','number','required min="0" max="120" step="1" value="10"')+
     field('Customer instructions (optional)','instructions','text','maxlength="2000"')+button('Publish service')+'</form>'+
-    (services.length?'<form data-form="slot"><h3>Add an appointment time</h3><label>Your service<select name="serviceId">'+
+    (services.length?'<form data-form="slot"><h3>Add an appointment time</h3><div class="form-row"><label>Your service<select name="serviceId">'+
     services.map(s=>option(s.id,s.name)).join('')+'</select></label>'+
-    field('Starts at (your local time)','startsAt','datetime-local')+button('Publish slot')+'</form>':'');
+    field('Starts at (your local time)','startsAt','datetime-local')+'</div>'+button('Publish slot')+'</form>':'');
 }
 
 function todayRows(rows) {
@@ -233,25 +235,26 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
           '<p class="caption">'+(customerLocation ?
             (distances.size?'Businesses with pins are sorted by straight-line distance.':'No listed businesses in this category have a location pin yet.') :
             'See which businesses are nearest. Your location stays in this browser.')+'</p>'+
-          '<p data-location-status role="status"></p></div><label>Category<select data-category>'+option('','All categories',category)+
+          '<p data-location-status role="status"></p></div><div class="form-row"><label>Category<select data-category>'+option('','All categories',category)+
           Object.entries(categories).map(([value,label])=>option(value,label,category)).join('')+'</select></label>';
         if(service){
           businessId=service.business_id;
           serviceId=service.id;
           const slots=await api('/services/'+encodeURIComponent(service.id)+'/slots');
           const bookingGrace=service.grace_minutes;
-          content+='<label>Business<select data-business>'+businesses.map(([id,name])=>option(id,distances.has(id)?name+' · '+distanceLabel(distances.get(id)):name,businessId)).join('')+'</select></label>'+
+          content+='<label>Business<select data-business>'+businesses.map(([id,name])=>option(id,distances.has(id)?name+' · '+distanceLabel(distances.get(id)):name,businessId)).join('')+'</select></label></div>'+
+            '<div class="listing-details">'+
             (service.address ? '<p>'+escape([service.address,service.city].filter(Boolean).join(', '))+'</p>' : '')+
             (service.description ? '<p>'+escape(service.description)+'</p>' : '')+
-            (service.phone ? '<p>Business phone: '+escape(service.phone)+'</p>' : '')+
+            (service.phone ? '<p>Business phone: '+escape(service.phone)+'</p>' : '')+'</div>'+
             '<label>Service<select data-services>'+listings.map(s=>option(s.id,s.name,serviceId)).join('')+'</select></label>'+
             '<p>'+money(service.price_paise)+' · '+escape(service.duration_minutes)+' min · '+escape(service.payment_terms)+'</p>'+
-            '<p>'+escape(service.instructions)+'</p>'+
+            (service.instructions?'<p>'+escape(service.instructions)+'</p>':'')+
             '<p>Late arrival: After '+escape(bookingGrace)+' minutes, the business may mark this appointment as a no-show.</p>'+
             (slots.length?'<form data-form="book"><input type="hidden" name="graceMinutes" value="'+escape(bookingGrace)+'">'+
               '<label>Available times (your local time)<select name="slotId">'+slots.map(s=>option(s.id,timestamp(s.starts_at))).join('')+'</select></label>'+
               button('Confirm appointment')+'</form>':'<p>No available times for this service.</p>');
-        } else content+='<p>'+(category?'No services in this category yet.':'No services have been published yet.')+'</p>';
+        } else content+='</div><p>'+(category?'No services in this category yet.':'No services have been published yet.')+'</p>';
       } else if(route==='appointments'){
         queueRows=await api(queuePath);
         content=button('Refresh status','type="button" data-action="sync"')+queueSection;

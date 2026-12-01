@@ -28,7 +28,7 @@ class SecurityConfig {
 
     @Bean SecurityFilterChain security(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(auth -> auth
-            .requestMatchers(org.springframework.http.HttpMethod.GET, "/", "/index.html", "/styles.css", "/app.mjs", "/workspace.mjs", "/motion.mjs", "/api/session", "/api/csrf").permitAll()
+            .requestMatchers(org.springframework.http.HttpMethod.GET, "/", "/index.html", "/styles.css", "/app.mjs", "/workspace.mjs", "/motion.mjs", "/locations.mjs", "/api/session", "/api/csrf").permitAll()
             .requestMatchers("/api/accounts", "/error").permitAll().anyRequest().authenticated())
             .requestCache(cache -> cache.disable())
             .exceptionHandling(errors -> errors.authenticationEntryPoint((r,s,e) -> s.setStatus(401)))

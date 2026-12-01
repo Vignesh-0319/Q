@@ -1,7 +1,7 @@
 FROM maven:3.9-eclipse-temurin-17 AS build
 WORKDIR /src
 COPY backend/pom.xml backend/pom.xml
-COPY index.html app.mjs motion.mjs styles.css workspace.mjs ./
+COPY index.html app.mjs motion.mjs styles.css workspace.mjs locations.mjs ./
 COPY backend/src backend/src
 RUN mvn -B -ntp -f backend/pom.xml package
 

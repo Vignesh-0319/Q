@@ -1,3 +1,5 @@
+import { findNearby, distanceLabel } from './locations.mjs';
+
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 })[ch]);
@@ -77,14 +79,92 @@ function queueControls(services, rows) {
   return controls.length ? '<div class="actions">'+controls.join('')+'</div>' : '';
 }
 
-export function mountWorkspace(card, route, onSessionExpired) {
+const categories = {
+  restaurant:'Restaurant', healthcare:'Healthcare', salon_wellness:'Salon & Wellness',
+  repair_services:'Repair & Services', other:'Other'
+};
+
+function option(value, label, selected) {
+  return '<option value="'+escape(value)+'"'+(value===selected?' selected':'')+'>'+escape(label)+'</option>';
+}
+
+function currentLocation() {
+  return new Promise((resolve,reject)=>{
+    if (!navigator.geolocation) return reject(new Error('Location is unavailable in this browser.'));
+    navigator.geolocation.getCurrentPosition(
+      ({coords})=>resolve({latitude:coords.latitude,longitude:coords.longitude}),
+      ({code})=>reject(new Error(code===1 ? 'Location access was denied.' :
+        'Couldn’t get your location. Try again.')),
+      {enableHighAccuracy:true,maximumAge:30000,timeout:10000}
+    );
+  });
+}
+
+function businessLocationControls(profile) {
+  const pinned=profile?.latitude != null && profile?.longitude != null;
+  return '<div class="location-settings"><h4>Business location pin</h4>'+
+    '<p class="caption">Use this while at the business. Customers can use the published pin to find nearby services.</p>'+
+    button('Use my current location','type="button" data-action="pin-business"')+
+    button('Remove pin','type="button" data-action="remove-pin"'+(pinned?'':' hidden'))+
+    '<p data-business-pin-status role="status">'+(pinned?'Location pin saved.':'')+'</p>'+
+    '<input type="hidden" name="latitude" value="'+escape(profile?.latitude)+'">'+
+    '<input type="hidden" name="longitude" value="'+escape(profile?.longitude)+'">'+
+    '<input type="hidden" name="removeLocation" value="false"></div>';
+}
+
+function profileForm(profile) {
+  return '<form data-form="profile" data-profile-id="'+escape(profile?.id)+'"><h3>'+
+    (profile?'Business profile':'Set up your business')+'</h3>'+
+    '<p class="caption">Customers will see these details when you publish a service.</p>'+
+    field('Business name','name','text','required maxlength="120" value="'+escape(profile?.name)+'"')+
+    '<label>Category<select name="category" required>'+option('','Choose a category',profile?.category || '')+
+    Object.entries(categories).map(([value,label])=>option(value,label,profile?.category)).join('')+'</select></label>'+
+    '<div class="form-row address-row">'+field('Street address','address','text','required maxlength="300" autocomplete="street-address" value="'+escape(profile?.address)+'"')+
+    field('City','city','text','required maxlength="100" autocomplete="address-level2" value="'+escape(profile?.city)+'"')+'</div>'+
+    businessLocationControls(profile)+
+    '<label>About the business<textarea name="description" required maxlength="1000" rows="4">'+escape(profile?.description)+'</textarea></label>'+
+    field('Public business phone (optional)','phone','tel','maxlength="30" autocomplete="tel" value="'+escape(profile?.phone)+'"')+
+    button(profile?'Save profile':'Save and continue')+'</form>';
+}
+
+function serviceManagement(services, business) {
+  const list=services.map(s=>'<article class="entry"><div><h4>'+escape(s.name)+'</h4><p>'+
+    money(s.price_paise)+' · '+escape(s.duration_minutes)+' min</p><p>'+escape(s.payment_terms)+'</p></div>'+
+    '<form data-form="late-policy" data-service-id="'+escape(s.id)+'">'+
+    field('Grace period (minutes)','graceMinutes','number','required min="0" max="120" step="1" value="'+escape(s.grace_minutes)+'"')+
+    button('Save policy')+'</form></article>').join('');
+  return '<section><h3>My Services</h3>'+(list || '<p>No services published for this business yet.</p>')+'</section>'+
+    '<form data-form="service"><h3>Publish a service</h3><input type="hidden" name="businessId" value="'+escape(business.id)+'">'+
+    field('Service name','name','text','required maxlength="120"')+
+    '<div class="form-row">'+field('Price in rupees','price','number','required min="0" max="10000000" step="0.01"')+
+    field('Duration in minutes','durationMinutes','number','required min="1" max="1440"')+'</div>'+
+    field('Payment terms','paymentTerms','text','required maxlength="500"')+
+    field('Late-arrival grace period (minutes)','graceMinutes','number','required min="0" max="120" step="1" value="10"')+
+    field('Customer instructions (optional)','instructions','text','maxlength="2000"')+button('Publish service')+'</form>'+
+    (services.length?'<form data-form="slot"><h3>Add an appointment time</h3><div class="form-row"><label>Your service<select name="serviceId">'+
+    services.map(s=>option(s.id,s.name)).join('')+'</select></label>'+
+    field('Starts at (your local time)','startsAt','datetime-local')+'</div>'+button('Publish slot')+'</form>':'');
+}
+
+function todayRows(rows) {
+  const start=new Date();
+  start.setHours(0,0,0,0);
+  const end=new Date(start);
+  end.setDate(end.getDate()+1);
+  const isToday=value=>value && Date.parse(value)>=start && Date.parse(value)<end;
+  return rows.filter(row=>isToday(row.starts_at) || isToday(row.checked_in_at) ||
+    ['waiting','called','in_service'].includes(row.state));
+}
+
+export function mountWorkspace(card, route, onSessionExpired, {staffView='services',businessSelection={id:''}} = {}) {
   const heading = card.querySelector('h2');
   card.querySelector('.caption')?.remove();
   const notice=document.createElement('p'), body=document.createElement('div');
   notice.setAttribute('role','status');
   card.append(notice,body);
   let serviceId='', generation=0, busy=false;
-  let bookingGrace;
+  let category='', businessId='', creatingBusiness=false;
+  let customerLocation=null;
   let syncTimer, queueRequest=0;
   const syncEvents=new AbortController();
   const queuePath=route==='staff' ? '/business/bookings' : '/bookings/mine';
@@ -94,7 +174,8 @@ export function mountWorkspace(card, route, onSessionExpired) {
     const queue=body.querySelector('[data-queue]');
     if(!queue) return;
     const staff=route==='staff';
-    const queueMarkup=(staff ? queueControls(staffServices,rows) : '')+bookings(rows,staff);
+    const visibleRows=staff ? rows.filter(row=>staffServices.some(service=>service.id===row.service_id)) : rows;
+    const queueMarkup=(staff ? queueControls(staffServices,visibleRows) : '')+bookings(staff ? todayRows(visibleRows) : visibleRows,staff);
     if(lastQueueMarkup===queueMarkup) return;
     lastQueueMarkup=queueMarkup;
     const focused=document.activeElement;
@@ -137,40 +218,72 @@ export function mountWorkspace(card, route, onSessionExpired) {
       let queueRows;
       if(route==='book'){
         const services=await api('/services');
-        const service=services.find(item=>item.id===serviceId) || services[0];
+        if(revision!==generation || !card.isConnected) return;
+        const matches=services.filter(s=>!category || s.category===category);
+        const locations=Object.fromEntries(matches.filter(s=>Number.isFinite(s.latitude)&&Number.isFinite(s.longitude))
+          .map(s=>[s.business_id,{lat:s.latitude,lng:s.longitude}]));
+        const distances=new Map(customerLocation ?
+          findNearby(locations,customerLocation.latitude,customerLocation.longitude,Infinity).map(({id,km})=>[id,km]) : []);
+        const businesses=[...new Map(matches.map(s=>[s.business_id,s.business_name]))]
+          .sort(([left],[right])=>(distances.get(left) ?? Infinity)-(distances.get(right) ?? Infinity));
+        const selected=businesses.find(([id])=>id===businessId) || businesses[0];
+        const listings=selected ? matches.filter(s=>s.business_id===selected[0]) : [];
+        const service=listings.find(item=>item.id===serviceId) || listings[0];
+        content='<div class="location-settings">'+
+          button('Use my current location','type="button" data-action="nearby"')+
+          (customerLocation ? button('Clear my location','type="button" data-action="clear-nearby"') : '')+
+          '<p class="caption">'+(customerLocation ?
+            (distances.size?'Businesses with pins are sorted by straight-line distance.':'No listed businesses in this category have a location pin yet.') :
+            'See which businesses are nearest. Your location stays in this browser.')+'</p>'+
+          '<p data-location-status role="status"></p></div><div class="form-row"><label>Category<select data-category>'+option('','All categories',category)+
+          Object.entries(categories).map(([value,label])=>option(value,label,category)).join('')+'</select></label>';
         if(service){
+          businessId=service.business_id;
           serviceId=service.id;
-          bookingGrace=service.grace_minutes;
           const slots=await api('/services/'+encodeURIComponent(service.id)+'/slots');
-          content='<label>Service<select data-services>'+services.map(s=>
-            '<option value="'+escape(s.id)+'" '+(s.id===service.id?'selected':'')+'>'+escape(s.business_name+' · '+s.name)+'</option>').join('')+'</select></label>'+
+          const bookingGrace=service.grace_minutes;
+          content+='<label>Business<select data-business>'+businesses.map(([id,name])=>option(id,distances.has(id)?name+' · '+distanceLabel(distances.get(id)):name,businessId)).join('')+'</select></label></div>'+
+            '<div class="listing-details">'+
+            (service.address ? '<p>'+escape([service.address,service.city].filter(Boolean).join(', '))+'</p>' : '')+
+            (service.description ? '<p>'+escape(service.description)+'</p>' : '')+
+            (service.phone ? '<p>Business phone: '+escape(service.phone)+'</p>' : '')+'</div>'+
+            '<label>Service<select data-services>'+listings.map(s=>option(s.id,s.name,serviceId)).join('')+'</select></label>'+
             '<p>'+money(service.price_paise)+' · '+escape(service.duration_minutes)+' min · '+escape(service.payment_terms)+'</p>'+
-            '<p>'+escape(service.instructions)+'</p>'+
-            (bookingGrace != null ? '<p>Late arrival: After '+escape(bookingGrace)+' minutes, the business may mark this appointment as a no-show.</p>' : '')+
-            (slots.length?'<form data-form="book"><label>Available times (your local time)<select name="slotId">'+slots.map(s=>'<option value="'+escape(s.id)+'">'+escape(timestamp(s.starts_at))+'</option>').join('')+'</select></label>'+
+            (service.instructions?'<p>'+escape(service.instructions)+'</p>':'')+
+            '<p>Late arrival: After '+escape(bookingGrace)+' minutes, the business may mark this appointment as a no-show.</p>'+
+            (slots.length?'<form data-form="book"><input type="hidden" name="graceMinutes" value="'+escape(bookingGrace)+'">'+
+              '<label>Available times (your local time)<select name="slotId">'+slots.map(s=>option(s.id,timestamp(s.starts_at))).join('')+'</select></label>'+
               button('Confirm appointment')+'</form>':'<p>No available times for this service.</p>');
-        } else content='<p>No services have been published yet.</p>';
+        } else content+='</div><p>'+(category?'No services in this category yet.':'No services have been published yet.')+'</p>';
       } else if(route==='appointments'){
         queueRows=await api(queuePath);
         content=button('Refresh status','type="button" data-action="sync"')+queueSection;
       } else if(route==='staff'){
-        const [services,rows]=await Promise.all([api('/business/services'),api(queuePath)]);
-        staffServices=services;
-        queueRows=rows;
-        content='<form data-form="service"><h3>Publish a service</h3>'+field('Business name','businessName','text','required maxlength="120"')+
-          field('Service name','name','text','required maxlength="120"')+field('Price in rupees','price','number','required min="0" max="10000000" step="0.01"')+
-          field('Duration in minutes','durationMinutes','number','required min="1" max="1440"')+field('Payment terms','paymentTerms','text','required maxlength="500"')+
-          field('Late-arrival grace period (minutes)','graceMinutes','number','required min="0" max="120" step="1" value="10"')+
-          field('Customer instructions (optional)','instructions','text','maxlength="2000"')+button('Publish service')+'</form>'+
-          (services.length?'<form data-form="slot"><h3>Add an appointment time</h3><label>Your service<select name="serviceId">'+
-          services.map(s=>'<option value="'+escape(s.id)+'">'+escape(s.business_name+' · '+s.name)+'</option>').join('')+'</select></label>'+
-          field('Starts at (your local time)','startsAt','datetime-local')+button('Publish slot')+'</form>':'')+
-          (services.length && services[0].grace_minutes != null ?
-            '<section><h3>Late-arrival policies</h3>'+services.map(s=>
-              '<form data-form="late-policy" data-service-id="'+escape(s.id)+'"><h4>'+escape(s.name)+'</h4>'+
-              field('Grace period (minutes)','graceMinutes','number','required min="0" max="120" step="1" value="'+escape(s.grace_minutes)+'"')+
-              button('Save policy')+'</form>').join('')+'</section>' : '')+
-          '<section><h3>Scheduled appointments</h3>'+queueSection+'</section>';
+        const profiles=await api('/business/profiles');
+        if(revision!==generation || !card.isConnected) return;
+        const profile=profiles.find(p=>p.id===businessSelection.id) || profiles[0];
+        if(!profile || creatingBusiness){
+          content=profileForm(null)+(profile ? button('Back to business workspace','type="button" data-action="close-business"') : '');
+        }else{
+          businessSelection.id=profile.id;
+          content='<div class="business-selector"><label>Your business<select data-staff-business>'+
+            profiles.map(p=>option(p.id,p.name,profile.id)).join('')+'</select></label></div>'+
+            '<p class="muted">'+escape(categories[profile.category])+
+            (profile.address?' · '+escape([profile.address,profile.city].filter(Boolean).join(', ')):' · Add your address in Profile')+'</p>'+
+            (staffView==='services' ? '' : '<div><a class="button secondary" href="#staff">My Services</a></div>');
+          if(staffView==='profile') content+=profileForm(profile);
+          else {
+            const services=await api('/business/services');
+            if(revision!==generation || !card.isConnected) return;
+            staffServices=services.filter(service=>service.business_id===profile.id);
+            if(staffView==='services') content+=serviceManagement(staffServices,profile);
+            else{
+              queueRows=await api(queuePath);
+              content+='<section><p class="caption">Times are shown in your local time.</p>'+queueSection+'</section>';
+            }
+          }
+          content+='<div class="business-workspace-end">'+button('Add another business','type="button" data-action="add-business"')+'</div>';
+        }
       }
       if(revision!==generation || !card.isConnected) return;
       body.innerHTML=content;
@@ -186,11 +299,64 @@ export function mountWorkspace(card, route, onSessionExpired) {
   }
 
   card.addEventListener('change',event=>{
-    if(event.target.matches('[data-services]')) {serviceId=event.target.value;refresh();}
+    const target=event.target;
+    if(busy) return;
+    if(target.matches('[data-services]')) serviceId=target.value;
+    else if(target.matches('[data-category]')) {category=target.value;businessId='';serviceId='';}
+    else if(target.matches('[data-business]')) {businessId=target.value;serviceId='';}
+    else if(target.matches('[data-staff-business]')) businessSelection.id=target.value;
+    else return;
+    refresh();
   });
   card.addEventListener('click',async event=>{
     const control=event.target.closest('button');
     if(!control || busy) return;
+    if(control.dataset.action==='nearby' || control.dataset.action==='clear-nearby'){
+      if(control.dataset.action==='clear-nearby') customerLocation=null;
+      else{
+        const status=body.querySelector('[data-location-status]');
+        control.disabled=true;
+        status.textContent='Finding your location…';
+        try{
+          const point=await currentLocation();
+          if(!card.isConnected) return;
+          customerLocation=point;
+        }catch(error){
+          if(status.isConnected) status.textContent=error.message;
+          return;
+        }finally{control.disabled=false;}
+      }
+      businessId='';serviceId='';
+      return refresh();
+    }
+    if(control.dataset.action==='pin-business' || control.dataset.action==='remove-pin'){
+      const form=control.closest('form');
+      const {latitude,longitude,removeLocation}=form.elements;
+      const status=form.querySelector('[data-business-pin-status]');
+      const remove=form.querySelector('[data-action="remove-pin"]');
+      if(control===remove){
+        latitude.value='';longitude.value='';removeLocation.value='true';
+        remove.hidden=true;
+        status.textContent='Pin removed. Save the profile to apply this change.';
+      }else{
+        control.disabled=true;
+        status.textContent='Finding your location…';
+        try{
+          const point=await currentLocation();
+          if(!form.isConnected) return;
+          latitude.value=point.latitude.toFixed(5);longitude.value=point.longitude.toFixed(5);
+          removeLocation.value='false';remove.hidden=false;
+          status.textContent='Pin captured. Save the profile to publish it.';
+        }catch(error){
+          if(form.isConnected) status.textContent=error.message;
+        }finally{control.disabled=false;}
+      }
+      return;
+    }
+    if(control.dataset.action==='add-business' || control.dataset.action==='close-business'){
+      creatingBusiness=control.dataset.action==='add-business';
+      return refresh();
+    }
     if(control.dataset.action==='refresh') return refresh();
     if(control.dataset.action==='sync') return syncQueue();
     const {booking, transition, service}=control.dataset;
@@ -223,7 +389,22 @@ export function mountWorkspace(card, route, onSessionExpired) {
     form.querySelector('button[type="submit"],button:not([type])')?.setAttribute('disabled','');
     try{
       let message='';
-      if(kind==='service'){
+      if(kind==='profile'){
+        const id=form.dataset.profileId;
+        const {latitude,longitude,removeLocation,...details}=data;
+        const locationDetails=latitude && longitude ? {latitude:Number(latitude),longitude:Number(longitude)} :
+          {removeLocation:removeLocation==='true'};
+        const profile=await api('/business/profiles'+(id?'/'+encodeURIComponent(id):''),{...details,...locationDetails});
+        if(!id){
+          businessSelection.id=profile.id;
+          creatingBusiness=false;
+          if(staffView!=='services'){
+            location.hash='staff';
+            return;
+          }
+        }
+        message=id?'Business profile saved.':'Business created. Add your first service.';
+      }else if(kind==='service'){
         const {price,...service}=data;
         await api('/services',{...service,pricePaise:Math.round(Number(price)*100),durationMinutes:Number(service.durationMinutes),graceMinutes:Number(service.graceMinutes)});
         message='Service published.';
@@ -234,7 +415,7 @@ export function mountWorkspace(card, route, onSessionExpired) {
         await api('/services/'+encodeURIComponent(data.serviceId)+'/slots',{startsAt:new Date(data.startsAt).toISOString()});
         message='Slot published.';
       }else if(kind==='book'){
-        await api('/bookings',{slotId:data.slotId,graceMinutes:bookingGrace});
+        await api('/bookings',{slotId:data.slotId,graceMinutes:Number(data.graceMinutes)});
         location.hash='appointments';
         return;
       }

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#110e18">
   <meta name="description" content="Find a nearby provider, book a visit, and follow your place in the queue.">
   <title>Q — Appointments & Queue</title>
@@ -15,12 +15,16 @@
   <div class="page">
     <header class="topbar">
       <a class="brand" href="#book" aria-label="Q home">Q<span>.</span></a>
-      <nav hidden aria-label="Main navigation">
+      <nav id="customer-nav" hidden aria-label="Customer navigation">
         <a href="#book" data-route="book">Book a visit</a>
         <a href="#appointments" data-route="appointments">My appointments</a>
       </nav>
+      <nav id="business-nav" hidden aria-label="Business navigation">
+        <a href="#staff-profile" data-route="staff-profile">Profile</a>
+        <a href="#staff-today" data-route="staff-today">Today’s Log</a>
+      </nav>
       <div class="top-end">
-        <a href="#staff" data-route="staff" class="staff-link" hidden>Business workspace <span aria-hidden="true">↗</span></a>
+        <a href="#staff" id="workspace-switch" class="staff-link" hidden>Business Workspace <span aria-hidden="true">↗</span></a>
         <button id="sign-out" class="staff-link" type="button" hidden>Sign out</button>
       </div>
     </header>

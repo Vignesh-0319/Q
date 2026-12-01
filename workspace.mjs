@@ -388,9 +388,9 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
       if(kind==='profile'){
         const id=form.dataset.profileId;
         const {latitude,longitude,removeLocation,...details}=data;
-        const location=latitude && longitude ? {latitude:Number(latitude),longitude:Number(longitude)} :
+        const locationDetails=latitude && longitude ? {latitude:Number(latitude),longitude:Number(longitude)} :
           {removeLocation:removeLocation==='true'};
-        const profile=await api('/business/profiles'+(id?'/'+encodeURIComponent(id):''),{...details,...location});
+        const profile=await api('/business/profiles'+(id?'/'+encodeURIComponent(id):''),{...details,...locationDetails});
         if(!id){
           businessSelection.id=profile.id;
           creatingBusiness=false;

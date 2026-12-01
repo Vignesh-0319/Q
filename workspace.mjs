@@ -121,9 +121,10 @@ function profileForm(profile) {
     Object.entries(categories).map(([value,label])=>option(value,label,profile?.category)).join('')+'</select></label>'+
     field('Street address','address','text','required maxlength="300" autocomplete="street-address" value="'+escape(profile?.address)+'"')+
     field('City','city','text','required maxlength="100" autocomplete="address-level2" value="'+escape(profile?.city)+'"')+
+    businessLocationControls(profile)+
     '<label>About the business<textarea name="description" required maxlength="1000" rows="4">'+escape(profile?.description)+'</textarea></label>'+
     field('Public business phone (optional)','phone','tel','maxlength="30" autocomplete="tel" value="'+escape(profile?.phone)+'"')+
-    businessLocationControls(profile)+button(profile?'Save profile':'Save and continue')+'</form>';
+    button(profile?'Save profile':'Save and continue')+'</form>';
 }
 
 function serviceManagement(services, business) {

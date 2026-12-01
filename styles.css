@@ -230,7 +230,9 @@ footer{padding-block:12px max(12px,env(safe-area-inset-bottom));color:#baaab7}
 .auth-card input[aria-invalid=true] {border-color:#e6958b}
 #announcement:empty {display:none}
 .session-status {margin-top:3rem}
-.session-status .button {margin-top:1rem}
+.connection-status:not(:empty) {margin-top:.85rem}
+.connection-retry {margin-top:.7rem}
+.connection-retry[hidden] {display:none}
 @media(max-width:740px) {
   .topbar{min-height:64px;gap:12px}
   .topbar nav{gap:16px}

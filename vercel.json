@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://q-booking-backend.onrender.com/api/:path*"
+      "destination": "https://q-onboarding-staging.onrender.com/api/:path*"
     }
   ]
 }

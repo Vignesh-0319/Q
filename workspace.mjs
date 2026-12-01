@@ -109,7 +109,7 @@ function locationMapLink(latitude, longitude) {
 function businessLocationControls(profile) {
   const pinned=profile?.latitude != null && profile?.longitude != null;
   return '<div class="location-settings"><h4>Business location pin</h4>'+
-    '<p class="caption">Use this while at the business. Q sends the coordinates to Photon to suggest an address. The pin becomes public when you publish a service.</p>'+
+    '<p class="caption">Use this while at the business. Q sends your pin to OpenStreetMap’s Overpass service to check city boundaries and to Photon to look up nearby streets. The pin becomes public when you publish a service.</p>'+
     button('Use my current location','type="button" data-action="pin-business"')+
     button('Remove pin','type="button" data-action="remove-pin"'+(pinned?'':' hidden'))+
     '<p data-business-pin-status role="status">'+(pinned?'Location pin saved.':'')+'</p>'+
@@ -381,7 +381,7 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
           }
           status.textContent=captured+'Looking up the street and city…';
           const suggestion=await suggestBusinessAddress({
-            latitude:latitude.value, longitude:longitude.value,
+            latitude:latitude.value, longitude:longitude.value, accuracy:point.accuracy,
           }).catch(()=>null);
           if(!form.isConnected || busy) return;
           if(!suggestion){
@@ -406,7 +406,7 @@ export function mountWorkspace(card, route, onSessionExpired, {staffView='servic
           }
           if(filled || nearbyHint) form.querySelector('[data-address-source]').hidden=false;
           const guidance=address.value.trim() && city.value.trim()
-            ? 'Review the address before saving.'
+            ? 'Check the street and add your building or shop number before saving.'
             : 'The map could not provide a complete address here. Add the missing details before saving.';
           status.textContent=captured+nearbyHint+guidance;
         }catch(error){

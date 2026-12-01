@@ -31,23 +31,32 @@ function cityName(places) {
   return places.find(place => place.city)?.city ?? places.find(place => place.type === 'city')?.name ?? '';
 }
 
+async function enclosingCity({latitude, longitude}) {
+  const url = new URL('https://overpass-api.de/api/interpreter');
+  const query = '[out:json][timeout:5];is_in('+Number(latitude)+','+Number(longitude)+')->.areas;'+
+    '(area.areas["place"~"^(city|town)$"];area.areas["boundary"="administrative"]["designation"~"^(municipal_corporation|municipality|municipal_council)$"];);out tags;';
+  url.searchParams.set('data', query);
+  const response = await fetch(url, {
+    credentials:'omit', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(7000),
+  });
+  if (!response.ok) throw new Error('City lookup is unavailable.');
+  const result = await response.json();
+  if (result.remark) return '';
+  const names = new Set(result.elements.map(({tags}) => tags?.['name:en'] || tags?.name).filter(Boolean));
+  return names.size === 1 ? [...names][0] : '';
+}
+
 export async function suggestBusinessAddress(point) {
-  const places = await reversePlaces(point, {radius: '0.3', limit: '3'});
-  const road = place => place.street || (place.type === 'street' ? place.name : '');
-  const streetPlace = places.find(road);
-  const address = streetPlace ? [streetPlace.housenumber, road(streetPlace)].filter(Boolean).join(' ') : '';
-  let city = streetPlace?.city || cityName(places);
-
-  let nearbyCity = false;
-  if (!city) {
-    try {
-      const cities = await reversePlaces(point, {radius: '15', limit: '1', layer: 'city'});
-      city = cityName(cities);
-      nearbyCity = Boolean(city);
-    } catch {
-      // Keep the street suggestion when the broader lookup fails.
-    }
+  const [boundary, streets] = await Promise.allSettled([
+    enclosingCity(point), reversePlaces(point, {radius:'0.05', limit:'3'}),
+  ]);
+  if (boundary.status === 'rejected' && streets.status === 'rejected') {
+    throw new Error('Address lookup is unavailable.');
   }
-
-  return {address, city, nearbyCity};
+  const places = streets.status === 'fulfilled' ? streets.value : [];
+  const roads = new Set(places.map(place => place.street || (place.type === 'street' && place.name)).filter(Boolean));
+  const address = point.accuracy <= 50 && roads.size === 1 ? [...roads][0] : '';
+  const confirmedCity = boundary.status === 'fulfilled' && boundary.value;
+  const city = confirmedCity || cityName(places);
+  return {address, city, nearbyCity:Boolean(city && !confirmedCity)};
 }
